@@ -224,10 +224,14 @@ html.playing #screens, html.playing #topbar, html.playing #backdrop { display: n
 /* ---------- меню выбора дорожек ---------- */
 #menu { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 20; background: rgba(0,0,0,.55); }
 .menu-box {
-  position: absolute; right: 0; top: 0; width: 640px; height: 100%; background: #12151d; padding: 80px 50px;
+  position: absolute; right: 0; top: 0; width: 760px; height: 100%; background: #12151d; padding: 80px 50px;
+  display: flex; flex-direction: column;
   box-shadow: -20px 0 60px rgba(0,0,0,.6);
 }
 .menu-box h3 { font-size: 40px; margin: 0 0 40px; }
+#menu-items { flex: 1; min-height: 0; overflow: hidden; }
+.mitem small { display: block; font-size: 22px; margin-top: 4px; color: var(--muted); }
+.mitem.focused small { color: #444; }
 .mitem { font-size: 28px; padding: 20px 28px; border-radius: 12px; margin-bottom: 10px; display: flex; align-items: center; }
 .mitem:before { content: ''; width: 14px; height: 14px; border-radius: 50%; margin-right: 22px; border: 2px solid var(--muted); flex: 0 0 auto; }
 .mitem.active:before { background: var(--accent); border-color: var(--accent); }

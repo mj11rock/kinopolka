@@ -16,7 +16,9 @@ from urllib.parse import urlparse, parse_qs, unquote
 
 from sorter import (ROOT, VIDEO_EXT, SUB_EXT, EP_ONLY, load_config, parse_episode,
                     parse_season, sort_inbox)
+import convert
 import torrents
+from tracks import read_tracks
 
 CFG = load_config()
 MEDIA = CFG['media_dir']
@@ -426,6 +428,11 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == '/api/subs':
                 p = safe_media_path(q.get('id', ''), SUB_EXT)
                 return self.send_json(parse_subs(p)) if p else self.send_json([], 404)
+            if url.path == '/api/tracks':
+                p = safe_media_path(q.get('id', ''), VIDEO_EXT)
+                if not p:
+                    return self.send_json([], 404)
+                return self.send_json([dict(t, unsupported=t['codec'] in convert.UNSUPPORTED) for t in read_tracks(p)])
             if url.path == '/api/ping':
                 return self.send_json({'ok': True, 'name': 'Кинополка'})
             if url.path.startswith('/media/'):
@@ -554,6 +561,8 @@ def main():
         if downloader:
             threading.Thread(target=downloader.run, daemon=True).start()
             print(f'Торренты: кидай .torrent в {downloader.watch}')
+    if CFG.get('convert_audio', True):
+        threading.Thread(target=convert.Converter(MEDIA).run, daemon=True).start()
     print(f'Медиатека: {MEDIA}')
     print(f'Сервер запущен: http://{lan_ip()}:{port}  (Ctrl+C — остановить)')
     try:

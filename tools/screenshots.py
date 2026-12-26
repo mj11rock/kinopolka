@@ -55,7 +55,7 @@ SCENE = ("data:image/svg+xml;utf8," + """<svg xmlns='http://www.w3.org/2000/svg'
 
 FAKE_ENGINE = """
 window.__FAKE = { name: 'fake',
-  open: function (u, s, ev) { this.ev = ev; ev.buffering(false); ev.ready(); },
+  open: function (u, s, ev) { ev.ready(); },
   time: function () { return 1874; }, duration: function () { return 3290; },
   paused: function () { return true; }, play: function () {}, pause: function () {}, seek: function () {},
   tracks: function (t) { return t === 'AUDIO' ? [
@@ -84,7 +84,7 @@ def find_browser():
 
 
 def build_demo(base: Path):
-    for name in ('server.py', 'sorter.py'):
+    for name in ('server.py', 'sorter.py', 'torrents.py', 'convert.py', 'tracks.py'):
         shutil.copy(ROOT / name, base / name)
     shutil.copytree(ROOT / 'web', base / 'web')
     (base / 'config.json').write_text(json.dumps({'media_dir': 'media', 'port': PORT, 'auto_sort': False}))

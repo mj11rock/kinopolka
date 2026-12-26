@@ -268,6 +268,14 @@
   }
 
   function ensureVisible(node) {
+    // меню дорожек: длинный список прокручивается
+    if (node.classList.contains('mitem')) {
+      const box = node.parentNode, a = node.getBoundingClientRect(), b = box.getBoundingClientRect();
+      const k = b.height / box.offsetHeight || 1; // интерфейс может быть отмасштабирован под окно
+      if (a.top < b.top) box.scrollTop -= (b.top - a.top) / k;
+      if (a.bottom > b.bottom) box.scrollTop += (a.bottom - b.bottom) / k;
+      return;
+    }
     // горизонтальная лента
     const items = node.closest('.row-items');
     if (items) {
@@ -583,7 +591,8 @@
       box.innerHTML = '';
       let act = null;
       items.forEach((it) => {
-        const n = el('<div class="mitem focusable' + (it.active ? ' active' : '') + '">' + esc(it.label) + '</div>');
+        const n = el('<div class="mitem focusable' + (it.active ? ' active' : '') + '">' + '<div>' + esc(it.label) +
+          (it.details ? '<small>' + esc(it.details) + '</small>' : '') + '</div></div>');
         n.tvSelect = () => { Menu.close(); it.onSelect(); };
         if (it.active) act = n;
         box.appendChild(n);
@@ -609,23 +618,19 @@
     open(url, start, ev) {
       const av = webapis.avplay;
       try { av.stop(); av.close(); } catch (e) { /* ещё не открыт */ }
-      this.ev = ev;
       this.cur = start;
+      this.audio = null;
       av.open(url);
       av.setDisplayRect(0, 0, 1920, 1080);
       try { av.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX'); } catch (e) { /* старые модели */ }
       av.setListener({
-        onbufferingstart: () => ev.buffering(true),
-        onbufferingcomplete: () => ev.buffering(false),
         oncurrentplaytime: (ms) => { this.cur = ms / 1000; },
         onstreamcompleted: () => ev.ended(),
         onerror: (e) => ev.error(String(e)),
         onsubtitlechange: (dur, text) => ev.subtitle(text, dur),
       });
       try { av.setSilentSubtitle(true); } catch (e) { /* ignore */ }
-      ev.buffering(true);
       av.prepareAsync(() => {
-        ev.buffering(false);
         av.play();
         if (start > 0) av.seekTo(Math.floor(start * 1000), () => {}, () => {});
         ev.ready();
@@ -638,8 +643,7 @@
     pause() { webapis.avplay.pause(); },
     seek(t) {
       this.cur = t;
-      this.ev.buffering(true);
-      webapis.avplay.seekTo(Math.floor(t * 1000), () => this.ev.buffering(false), () => this.ev.buffering(false));
+      webapis.avplay.seekTo(Math.floor(t * 1000), () => {}, () => {});
     },
     tracks(type) {
       let info = [];
@@ -648,6 +652,7 @@
       try {
         webapis.avplay.getCurrentStreamInfo().forEach((s) => { if (s.type === type) current = s.index; });
       } catch (e) { /* ignore */ }
+      if (type === 'AUDIO' && this.audio != null) current = this.audio;
       const out = [];
       for (let i = 0; i < info.length; i++) {
         const t = info[i];
@@ -663,7 +668,7 @@
       }
       return out;
     },
-    selectAudio(idx) { webapis.avplay.setSelectTrack('AUDIO', idx); },
+    selectAudio(idx) { webapis.avplay.setSelectTrack('AUDIO', idx); this.audio = idx; },
     selectText(idx) {
       if (idx < 0) { webapis.avplay.setSilentSubtitle(true); return; }
       webapis.avplay.setSilentSubtitle(false);
@@ -679,10 +684,6 @@
     name: 'html',
     open(url, start, ev) {
       const v = $('video');
-      this.ev = ev;
-      v.onwaiting = () => ev.buffering(true);
-      v.onplaying = () => ev.buffering(false);
-      v.oncanplay = () => ev.buffering(false);
       v.onended = () => ev.ended();
       v.onerror = () => ev.error(v.error ? 'код ' + v.error.code : 'неизвестно');
       v.onloadedmetadata = () => {
@@ -691,7 +692,6 @@
         if (p && p.catch) p.catch(() => {});
         ev.ready();
       };
-      ev.buffering(true);
       v.src = url;
       v.load();
     },
@@ -759,14 +759,25 @@
       const p = it.progress;
       const start = !fromStart && p && !p.watched && p.pos > 10 ? p.pos - 3 : 0;
       this.pos = start;
+      this.ready = false;
+      this.lastT = start;
+      this.lastMove = 0;
+      this.fileTracks = [];
+      api('/api/tracks?id=' + encodeURIComponent(it.file)).then((list) => {
+        if (this.item !== it) return;
+        this.fileTracks = list;
+        const first = list.filter((t) => t.type === 'AUDIO')[0];
+        if (HAS_AVPLAY && first && first.unsupported) {
+          toast('Звук ' + first.codec + ' телевизор может не играть. Сервер переведёт его в AC3');
+        }
+      }).catch(() => { /* останутся названия от плеера */ });
       // внешние субтитры: включаем первые найденные, предпочитая русские
       if (it.subs && it.subs.length) {
         const ru = it.subs.filter((s) => /rus|ru\b|рус/i.test(s.label))[0] || it.subs[0];
         this.loadExternalSubs(ru);
       }
       this.engine.open(mediaUrl(it.file), start, {
-        ready: () => { this.dur = this.engine.duration(); },
-        buffering: (on) => $('player').classList.toggle('loading', on),
+        ready: () => { this.ready = true; this.dur = this.engine.duration(); },
         ended: () => this.onEnded(),
         error: (msg) => this.showError(msg),
         subtitle: (text) => { if (this.subMode === 'embedded') this.setSubtitle(text); },
@@ -832,6 +843,8 @@
         this.seekTarget = null;
         this.engine.seek(t);
         this.pos = t;
+        this.lastT = t;
+        this.lastMove = 0;
         this.cueIdx = 0;
         this.showOsd();
       }, 700);
@@ -841,6 +854,7 @@
       if (!this.active) return;
       const t = this.engine.time();
       this.pos = t;
+      this.updateSpinner(t);
       if (!this.dur) this.dur = this.engine.duration();
       const dur = this.dur;
       const shown = this.seekTarget != null ? this.seekTarget : t;
@@ -857,12 +871,38 @@
       if (dur && Date.now() - this.lastSave > 10000 && t > 0) this.saveProgress();
     },
 
+    // События буферизации AVPlay теряются, и колесо зависало поверх видео.
+    // Поэтому смотрим на само время: идёт — колеса нет, встало не на паузе — показываем.
+    updateSpinner(t) {
+      if (t !== this.lastT) { this.lastT = t; this.lastMove = Date.now(); }
+      const stalled = Date.now() - this.lastMove > 1500;
+      const waiting = !this.ready || !this.engine.paused();
+      const covered = this.ending || !$('player-msg').classList.contains('hidden');
+      $('player').classList.toggle('loading', stalled && waiting && !covered);
+    },
+
     saveProgress() {
       if (!this.item || !this.dur || !this.pos) return;
       this.lastSave = Date.now();
       const p = { pos: this.pos, dur: this.dur, watched: this.pos / this.dur > 0.92, t: Date.now() / 1000 };
       this.item.progress = p;
       post('/api/progress', { file: this.item.file, pos: this.pos, dur: this.dur });
+    },
+
+    // Дорожки плеера с названиями из файла («LostFilm», «Кубик в Кубе»).
+    // Сопоставляем по порядку; если плеер показал не все дорожки — оставляем его подписи.
+    namedTracks(type) {
+      const tracks = this.engine.tracks(type);
+      const info = this.fileTracks.filter((t) => t.type === type);
+      if (info.length !== tracks.length) return tracks;
+      const order = tracks.slice().sort((a, b) => a.index - b.index);
+      return tracks.map((t) => {
+        const f = info[order.indexOf(t)];
+        const lang = f.lang && f.lang !== 'und' ? f.lang.toUpperCase() : '';
+        const ch = { 1: 'моно', 2: 'стерео', 6: '5.1', 8: '7.1' }[f.channels] || (f.channels ? f.channels + ' кан.' : '');
+        const details = [f.name && lang, f.codec, ch, f.unsupported && 'может быть без звука'].filter(Boolean).join(' · ');
+        return { index: t.index, active: t.active, label: f.name || lang || t.label, details: details };
+      });
     },
 
     // ----- субтитры
@@ -898,8 +938,8 @@
         label: 'Файл: ' + s.label, active: this.subMode === 'external' && this.subLabel === s.id,
         onSelect: () => { this.setSubtitle(''); this.loadExternalSubs(s); },
       }));
-      this.engine.tracks('TEXT').forEach((t) => items.push({
-        label: t.label, active: this.subMode === 'embedded' && this.subLabel === t.index,
+      this.namedTracks('TEXT').forEach((t) => items.push({
+        label: t.label, details: t.details, active: this.subMode === 'embedded' && this.subLabel === t.index,
         onSelect: () => {
           this.subMode = 'embedded'; this.subLabel = t.index; this.setSubtitle('');
           try { this.engine.selectText(t.index); } catch (e) { toast('Не удалось включить субтитры'); }
@@ -908,11 +948,11 @@
       Menu.open('Субтитры', items);
     },
     audioMenu() {
-      const tracks = this.engine.tracks('AUDIO');
+      const tracks = this.namedTracks('AUDIO');
       if (!tracks.length) return toast(HAS_AVPLAY ? 'В файле одна аудиодорожка' : 'Выбор дорожек работает в приложении на ТВ');
       Menu.open('Звуковая дорожка', tracks.map((t) => ({
-        label: t.label, active: t.active,
-        onSelect: () => { try { this.engine.selectAudio(t.index); toast('Дорожка переключена'); } catch (e) { toast('Не удалось переключить'); } },
+        label: t.label, details: t.details, active: t.active,
+        onSelect: () => { try { this.engine.selectAudio(t.index); toast('Звук: ' + t.label); } catch (e) { toast('Не удалось переключить'); } },
       })));
     },
 
